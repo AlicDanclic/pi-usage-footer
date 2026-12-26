@@ -1,0 +1,22 @@
+{
+  "name": "pi-usage-footer",
+  "version": "0.2.0",
+  "description": "Pi plugin: compact usage footer with /usage, plus two-level process folding for thinking and tool calls.",
+  "license": "MIT",
+  "keywords": ["pi-package"],
+  "scripts": {
+    "test": "node tests/verify.mjs"
+  },
+  "pi": {
+    "extensions": [
+      "./extensions/usage-footer.ts",
+      "./extensions/thinking-fold.ts",
+      "./extensions/tool-fold.ts",
+      "./extensions/process-fold.ts"
+    ]
+  },
+  "peerDependencies": {
+    "@earendil-works/pi-coding-agent": "*",
+    "@earendil-works/pi-tui": "*"
+  }
+}
