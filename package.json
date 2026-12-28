@@ -1,7 +1,7 @@
 {
   "name": "pi-usage-footer",
-  "version": "0.2.0",
-  "description": "Pi plugin: compact usage footer with /usage, plus two-level process folding for thinking and tool calls.",
+  "version": "0.8.0",
+  "description": "Pi plugin: compact usage footer with /usage, hide background completion and startup update notices, plus multi-level process folding for thinking and tool calls.",
   "license": "MIT",
   "keywords": ["pi-package"],
   "scripts": {
@@ -12,7 +12,9 @@
       "./extensions/usage-footer.ts",
       "./extensions/thinking-fold.ts",
       "./extensions/tool-fold.ts",
-      "./extensions/process-fold.ts"
+      "./extensions/process-fold.ts",
+      "./extensions/background-completion.ts",
+      "./extensions/hide-startup-update-notices.ts"
     ]
   },
   "peerDependencies": {

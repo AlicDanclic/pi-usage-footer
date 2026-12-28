@@ -61,13 +61,13 @@ function shq(value) {
 	return `'${String(value).replaceAll("'", "'\\''")}'`;
 }
 
-function launch(name, piArgs, env = {}, cwd = PACKAGE_DIR) {
+function launch(name, piArgs, env = {}, cwd = PACKAGE_DIR, width = PANE_WIDTH) {
 	killSession(name);
 	const envPrefix = Object.entries(env)
 		.map(([k, v]) => `${k}=${shq(v)}`)
 		.join(" ");
 	const command = `cd ${shq(cwd)} && ${envPrefix ? `env ${envPrefix} ` : ""}pi ${piArgs.map(shq).join(" ")}`;
-	tmux("new-session", "-d", "-s", name, "-x", String(PANE_WIDTH), "-y", String(PANE_HEIGHT), command);
+	tmux("new-session", "-d", "-s", name, "-x", String(width), "-y", String(PANE_HEIGHT), command);
 	sessionsToCleanup.add(name);
 }
 
@@ -99,16 +99,20 @@ function findRow(text, needle) {
 	return undefined;
 }
 
-async function click(name, needle) {
-	const visible = capture(name);
-	const hit = findRow(visible, needle);
-	if (!hit) throw new Error(`Could not find clickable text: ${needle}`);
-	const press = [...Buffer.from(`\x1b[<0;${hit.col};${hit.row}M`, "utf8")].map((b) => b.toString(16));
-	const release = [...Buffer.from(`\x1b[<0;${hit.col};${hit.row}m`, "utf8")].map((b) => b.toString(16));
+async function clickAt(name, col, row) {
+	const press = [...Buffer.from(`\x1b[<0;${col};${row}M`, "utf8")].map((b) => b.toString(16));
+	const release = [...Buffer.from(`\x1b[<0;${col};${row}m`, "utf8")].map((b) => b.toString(16));
 	tmux("send-keys", "-t", name, "-H", ...press);
 	await sleep(80);
 	tmux("send-keys", "-t", name, "-H", ...release);
 	await sleep(350);
+}
+
+async function click(name, needle) {
+	const visible = capture(name);
+	const hit = findRow(visible, needle);
+	if (!hit) throw new Error(`Could not find clickable text: ${needle}`);
+	await clickAt(name, hit.col, hit.row);
 }
 
 function writeDefaultConfig() {
@@ -308,6 +312,131 @@ function writeBranchSession() {
 	return file;
 }
 
+function writeBackgroundCompletionSession() {
+	resetSessionBuilder();
+	const entries = [];
+	const header = {
+		type: "session",
+		version: 3,
+		id: "synthetic-background-completion",
+		timestamp: new Date(baseMs).toISOString(),
+		cwd: PACKAGE_DIR,
+	};
+	addEntry(
+		entries,
+		{
+			type: "custom_message",
+			customType: "background-completion-batch",
+			content: "BACKGROUND_COMPLETION_SECRET: 1 background completion is ready",
+			display: true,
+			details: { completionEventIds: ["evt-test"] },
+		},
+		"bg-completion-message",
+	);
+	userMessage(entries, "后台任务完成后的对话");
+	assistantMessage(entries, {
+		stopReason: "stop",
+		content: [
+			{ type: "thinking", thinking: "BACKGROUND_AFTER_THINKING_SECRET" },
+			{ type: "text", text: "BACKGROUND_AFTER_ANSWER" },
+		],
+	});
+	const file = join(WORK_DIR, "background-session.jsonl");
+	writeFileSync(file, [header, ...entries].map((e) => JSON.stringify(e)).join("\n") + "\n");
+	return file;
+}
+
+function writeMultiRunSession() {
+	resetSessionBuilder();
+	const entries = [];
+	const header = {
+		type: "session",
+		version: 3,
+		id: "synthetic-multi-run",
+		timestamp: new Date(baseMs).toISOString(),
+		cwd: PACKAGE_DIR,
+	};
+	userMessage(entries, "同一用户消息下的多次模型运行");
+	assistantMessage(entries, {
+		stopReason: "toolUse",
+		content: [
+			{ type: "thinking", thinking: "RUN_ONE_THINKING_SECRET" },
+			{ type: "text", text: "RUN_ONE_INTERMEDIATE_SECRET" },
+			{ type: "toolCall", id: "call_run_one", name: "bash", arguments: { command: "echo run-one" } },
+		],
+	});
+	toolResult(entries, { toolCallId: "call_run_one", toolName: "bash", text: "RUN_ONE_TOOL_OUTPUT_SECRET" });
+	assistantMessage(entries, {
+		stopReason: "stop",
+		content: [
+			{ type: "thinking", thinking: "RUN_ONE_FINAL_THINKING_SECRET" },
+			{ type: "text", text: "RUN_ONE_FINAL_ANSWER" },
+		],
+	});
+	addEntry(
+		entries,
+		{
+			type: "custom_message",
+			customType: "background-completion-batch",
+			content: "BACKGROUND_RUN_MESSAGE_SECRET",
+			display: true,
+			details: { completionEventIds: ["evt-run"] },
+		},
+		"bg-run-message",
+	);
+	assistantMessage(entries, {
+		stopReason: "toolUse",
+		content: [
+			{ type: "thinking", thinking: "RUN_TWO_THINKING_SECRET" },
+			{ type: "text", text: "RUN_TWO_INTERMEDIATE_SECRET" },
+			{ type: "toolCall", id: "call_run_two", name: "bash", arguments: { command: "echo run-two" } },
+		],
+	});
+	toolResult(entries, { toolCallId: "call_run_two", toolName: "bash", text: "RUN_TWO_TOOL_OUTPUT_SECRET" });
+	assistantMessage(entries, {
+		stopReason: "stop",
+		content: [
+			{ type: "thinking", thinking: "RUN_TWO_FINAL_THINKING_SECRET" },
+			{ type: "text", text: "RUN_TWO_FINAL_ANSWER" },
+		],
+	});
+	const file = join(WORK_DIR, "multi-run-session.jsonl");
+	writeFileSync(file, [header, ...entries].map((e) => JSON.stringify(e)).join("\n") + "\n");
+	return file;
+}
+
+function writeDurationSession() {
+	resetSessionBuilder();
+	const entries = [];
+	const header = {
+		type: "session",
+		version: 3,
+		id: "synthetic-duration",
+		timestamp: new Date(baseMs).toISOString(),
+		cwd: PACKAGE_DIR,
+	};
+	userMessage(entries, "耗时记录测试");
+	const final = assistantMessage(entries, {
+		stopReason: "stop",
+		content: [
+			{ type: "thinking", thinking: "DURATION_THINKING_SECRET" },
+			{ type: "text", text: "DURATION_FINAL_ANSWER" },
+		],
+	});
+	addEntry(
+		entries,
+		{
+			type: "custom",
+			customType: "pi-usage-footer-turn-duration",
+			data: { durationMs: 12345, timestamp: Date.now(), aborted: false, leafId: final.id },
+		},
+		"duration-entry",
+	);
+	const file = join(WORK_DIR, "duration-session.jsonl");
+	writeFileSync(file, [header, ...entries].map((e) => JSON.stringify(e)).join("\n") + "\n");
+	return file;
+}
+
 function writeConfig(overrides) {
 	const path = join(WORK_DIR, "config.json");
 	writeFileSync(path, JSON.stringify(overrides, null, 2));
@@ -357,6 +486,216 @@ setTimeout(() => { p.kill(); console.log(JSON.stringify(out)); process.exit(0); 
 	expect("/usage shows stats", Boolean(usageNotify), JSON.stringify(records.find((r) => r.id === "p1")));
 	expect("/usage includes cache hit", usageNotify ? usageNotify.message.includes("缓存命中") : false);
 	expect("/usage includes output speed", usageNotify ? usageNotify.message.includes("输出速度") : false);
+	expect("/usage includes turn duration", usageNotify ? usageNotify.message.includes("本轮耗时") : false);
+	expect("/usage includes recent durations", usageNotify ? usageNotify.message.includes("最近耗时") : false);
+	expect("/usage includes directory", usageNotify ? usageNotify.message.includes(`目录 ${PACKAGE_DIR}`) : false);
+	expect("/usage includes git branch", usageNotify ? /^分支 \S+/m.test(usageNotify.message) : false);
+}
+
+async function testRpcUpdateCommand(configPath) {
+	log("RPC commands (/usage update)");
+	const result = spawnSync(
+		"node",
+		[
+			"--input-type=module",
+			"-e",
+			`
+import { spawn } from "node:child_process";
+const p = spawn("pi", ["--mode","rpc","--no-session","-ne","-e",${JSON.stringify(PACKAGE_DIR)}], { env: { ...process.env, PI_OFFLINE: "1", PI_USAGE_FOOTER_CONFIG: ${JSON.stringify(configPath)} }, stdio: ["pipe","pipe","pipe"] });
+let buf = ""; const out = [];
+p.stdout.on("data", d => { buf += d; const lines = buf.split("\\n"); buf = lines.pop() ?? ""; for (const l of lines) if (l.trim()) out.push(JSON.parse(l)); });
+p.stderr.on("data", () => {});
+setTimeout(() => p.stdin.write(JSON.stringify({ id: "u1", type: "prompt", message: "/usage update" }) + "\\n"), 900);
+setTimeout(() => { p.kill(); console.log(JSON.stringify(out)); process.exit(0); }, 2600);
+`,
+		],
+		{ encoding: "utf8", timeout: 15000 },
+	);
+	expect("RPC update child exits 0", result.status === 0, result.stderr);
+	let records = [];
+	try {
+		records = JSON.parse(result.stdout.trim().split("\n").pop() ?? "[]");
+	} catch (error) {
+		fail("RPC update output parses", String(error));
+		return;
+	}
+	const updateNotify = records.find(
+		(r) => r.type === "extension_ui_request" && r.method === "notify" && String(r.message).includes("更新检查"),
+	);
+	expect("/usage update is handled", Boolean(updateNotify), JSON.stringify(records.find((r) => r.id === "u1")));
+	expect("/usage update respects PI_OFFLINE", updateNotify ? updateNotify.message.includes("离线模式") : false);
+}
+
+async function testNarrowFooterKeepsCwd(configPath) {
+	log("Narrow footer preserves full cwd");
+	const sessionFile = writeMainSession();
+	const t = "pf-narrow-footer";
+	launch(
+		t,
+		["--session", sessionFile, "-ne", "-e", PACKAGE_DIR, "--tui-mode", "fullscreen"],
+		{ PI_USAGE_FOOTER_CONFIG: configPath },
+		PACKAGE_DIR,
+		50,
+	);
+	let text = await waitFor(t, (s) => s.includes("FINAL_ANSWER_SECRET_ONE"), 12000);
+	const footerLines = text.split("\n").filter((line) => line.includes(PACKAGE_DIR));
+	expect(
+		"narrow footer shows full project directory",
+		footerLines.some((line) => line.includes(PACKAGE_DIR) && line.includes("deepseek")),
+		footerLines.join(" | ") || text.slice(-600),
+	);
+	expect(
+		"long right side is truncated with ellipsis instead of cwd",
+		footerLines.some((line) => line.includes("...")),
+		footerLines.join(" | "),
+	);
+	const hit = findRow(text, PACKAGE_DIR);
+	expect("narrow footer row found", Boolean(hit), text.slice(-600));
+	if (hit) {
+		await clickAt(t, 48, hit.row);
+		text = await waitFor(t, (s) => s.includes("模型 "), 3000);
+		expect("click shows full model name", text.includes("模型 "), text.slice(-600));
+		expect("revealed model keeps full thinking level", /模型 .+ • (low|medium|high|off|minimal|xhigh|max)/.test(text), text.slice(-600));
+		const hitAgain = findRow(text, PACKAGE_DIR);
+		expect("footer row still found after reveal", Boolean(hitAgain), text.slice(-600));
+		if (hitAgain) await clickAt(t, 48, hitAgain.row);
+		text = await waitFor(t, (s) => !s.includes("模型 "), 3000);
+		expect("click again hides full model name", !text.includes("模型 "), text.slice(-600));
+	}
+	killSession(t);
+}
+
+async function testClickDirectoryReveal(configPath) {
+	log("Click reveals full truncated directory");
+	const sessionFile = writeMainSession();
+	const t = "pf-dir-click";
+	launch(
+		t,
+		["--session", sessionFile, "-ne", "-e", PACKAGE_DIR, "--tui-mode", "fullscreen"],
+		{ PI_USAGE_FOOTER_CONFIG: configPath },
+		PACKAGE_DIR,
+		34,
+	);
+	let text = await waitFor(t, (s) => s.includes("FINAL_ANSWER_SECRET_ONE"), 12000);
+	expect("directory is truncated in narrow pane", !text.includes(PACKAGE_DIR) && text.includes("/EternoPax"), text.slice(-600));
+	const hit = findRow(text, "/EternoPax");
+	expect("truncated directory row found", Boolean(hit), text.slice(-600));
+	if (hit) {
+		await clickAt(t, 5, hit.row);
+		text = await waitFor(t, (s) => s.includes("目录"), 3000);
+		expect("click shows truncated directory in full", text.includes("目录") && text.includes("pi-usage-"), text.slice(-600));
+		const hitAgain = findRow(text, "/EternoPax");
+		if (hitAgain) await clickAt(t, 5, hitAgain.row);
+		text = await waitFor(t, (s) => !s.includes("目录"), 3000);
+		expect("click again hides full directory", !text.includes("目录"), text.slice(-600));
+	}
+	killSession(t);
+}
+
+async function testBackgroundCompletionHidden(configPath) {
+	log("Hide background-completion-batch messages");
+	const sessionFile = writeBackgroundCompletionSession();
+	const t = "pf-bg-completion";
+	launch(t, ["--session", sessionFile, "-ne", "-e", PACKAGE_DIR, "--tui-mode", "fullscreen"], { PI_USAGE_FOOTER_CONFIG: configPath });
+	const text = await waitFor(t, (s) => s.includes("BACKGROUND_AFTER_ANSWER"), 12000);
+	expect(
+		"background-completion-batch message is hidden",
+		!text.includes("BACKGROUND_COMPLETION_SECRET") && !text.includes("[background-completion-batch]"),
+		text.slice(-800),
+	);
+	expect("turn after hidden background message still renders", text.includes("BACKGROUND_AFTER_ANSWER"), text.slice(-800));
+	killSession(t);
+
+	const showConfig = writeConfig({ backgroundCompletion: { hide: false } });
+	const t2 = "pf-bg-completion-show";
+	launch(t2, ["--session", sessionFile, "-ne", "-e", PACKAGE_DIR, "--tui-mode", "fullscreen"], { PI_USAGE_FOOTER_CONFIG: showConfig });
+	const text2 = await waitFor(t2, (s) => s.includes("BACKGROUND_AFTER_ANSWER"), 12000);
+	expect(
+		"backgroundCompletion.hide=false restores the message",
+		text2.includes("BACKGROUND_COMPLETION_SECRET") && text2.includes("[background-completion-batch]"),
+		text2.slice(-800),
+	);
+	killSession(t2);
+}
+
+async function testDurationPersistence(configPath) {
+	log("Persisted turn duration display");
+	const sessionFile = writeDurationSession();
+	const t = "pf-duration";
+	launch(t, ["--session", sessionFile, "-ne", "-e", PACKAGE_DIR, "--tui-mode", "fullscreen"], { PI_USAGE_FOOTER_CONFIG: configPath });
+	const text = await waitFor(t, (s) => s.includes("DURATION_FINAL_ANSWER"), 12000);
+	expect("footer shows persisted turn duration", text.includes("本轮耗时 12.3s"), text.slice(-800));
+	expect("fold header shows persisted turn duration", text.includes("▸ 思考 · 12.3s"), text.slice(-800));
+	assertNoSecrets("duration folded", text, ["DURATION_THINKING_SECRET"]);
+	killSession(t);
+}
+
+async function testMessageGrouping(configPath) {
+	log("processFold.grouping=message merges runs in one user segment");
+	const sessionFile = writeMultiRunSession();
+	const config = writeConfig({ processFold: { grouping: "message" } });
+	const t = "pf-group-message";
+	launch(t, ["--session", sessionFile, "-ne", "-e", PACKAGE_DIR, "--tui-mode", "fullscreen"], { PI_USAGE_FOOTER_CONFIG: config });
+	const text = await waitFor(t, (s) => s.includes("RUN_TWO_FINAL_ANSWER"), 12000);
+	expect(
+		"message grouping creates one first-level fold",
+		(text.match(/▸ 思考/g) ?? []).length === 1,
+		`groups=${(text.match(/▸ 思考/g) ?? []).length}\n${text.slice(-900)}`,
+	);
+	expect("both final answers visible in message grouping", text.includes("RUN_ONE_FINAL_ANSWER") && text.includes("RUN_TWO_FINAL_ANSWER"), text.slice(-900));
+	assertNoSecrets("message grouping collapsed", text, [
+		"RUN_ONE_THINKING_SECRET",
+		"RUN_ONE_TOOL_OUTPUT_SECRET",
+		"RUN_TWO_THINKING_SECRET",
+		"RUN_TWO_TOOL_OUTPUT_SECRET",
+	]);
+	killSession(t);
+	// keep configPath in signature symmetrical with other tests
+	void configPath;
+}
+
+async function testReloadKeepsFolding(configPath) {
+	log("/reload keeps historical turns folded");
+	const sessionFile = writeMainSession();
+	const t = "pf-reload-fold";
+	launch(t, ["--session", sessionFile, "-ne", "-e", PACKAGE_DIR, "--tui-mode", "fullscreen"], { PI_USAGE_FOOTER_CONFIG: configPath });
+	let text = await waitFor(t, (s) => s.includes("FINAL_ANSWER_SECRET_ONE"), 12000);
+	expect("initial turn folded before reload", text.includes("▸ 思考"), text.slice(-600));
+	tmux("send-keys", "-t", t, "/reload");
+	await sleep(100);
+	tmux("send-keys", "-t", t, "Enter");
+	text = await waitFor(t, (s) => s.includes("Reloaded"), 5000);
+	await sleep(300);
+	text = capture(t);
+	expect("turn remains folded after /reload", text.includes("▸ 思考"), text.slice(-900));
+	assertNoSecrets("reload folded", text, ["FIRST_THINKING_SECRET", "TOOL_OK_OUTPUT_SECRET"]);
+	killSession(t);
+}
+
+async function testMultiRunSegment(configPath) {
+	log("Multiple model runs in one user segment");
+	const sessionFile = writeMultiRunSession();
+	const t = "pf-multi-run";
+	launch(t, ["--session", sessionFile, "-ne", "-e", PACKAGE_DIR, "--tui-mode", "fullscreen"], { PI_USAGE_FOOTER_CONFIG: configPath });
+	const text = await waitFor(t, (s) => s.includes("RUN_TWO_FINAL_ANSWER"), 12000);
+	expect(
+		"each model run gets its own first-level fold",
+		(text.match(/▸ 思考/g) ?? []).length === 2,
+		`groups=${(text.match(/▸ 思考/g) ?? []).length}\n${text.slice(-900)}`,
+	);
+	expect("both final answers remain visible", text.includes("RUN_ONE_FINAL_ANSWER") && text.includes("RUN_TWO_FINAL_ANSWER"), text.slice(-900));
+	assertNoSecrets("multi-run collapsed", text, [
+		"RUN_ONE_THINKING_SECRET",
+		"RUN_ONE_INTERMEDIATE_SECRET",
+		"RUN_ONE_TOOL_OUTPUT_SECRET",
+		"RUN_ONE_FINAL_THINKING_SECRET",
+		"RUN_TWO_THINKING_SECRET",
+		"RUN_TWO_INTERMEDIATE_SECRET",
+		"RUN_TWO_TOOL_OUTPUT_SECRET",
+		"RUN_TWO_FINAL_THINKING_SECRET",
+		"BACKGROUND_RUN_MESSAGE_SECRET",
+	]);
+	killSession(t);
 }
 
 async function testInteractiveSession({ name, sessionFile, tuiMode, env, clickTests = false }) {
@@ -381,7 +720,7 @@ async function testInteractiveSession({ name, sessionFile, tuiMode, env, clickTe
 		expect("expanded group shows Thinking... labels", text.includes("Thinking..."));
 		expect("parallel tools show as compact summaries", text.includes("write /tmp/fake-a.txt") && text.includes("$ echo hi"));
 		expect("error tool summary is present", text.includes("$ exit 1") && text.includes("✗"));
-		assertNoSecrets(name, text, ["FIRST_THINKING_SECRET", "SECOND_THINKING_SECRET", "TOOL_OK_OUTPUT_SECRET", "TOOL_ERROR_OUTPUT_SECRET"]);
+		assertNoSecrets(name, text, ["FIRST_THINKING_SECRET", "SECOND_THINKING_SECRET", "PRE_TOOL_TEXT_SECRET", "TOOL_OK_OUTPUT_SECRET", "TOOL_ERROR_OUTPUT_SECRET"]);
 
 		// Click one Thinking... item: expands that thinking only.
 		await click(t, "Thinking...");
@@ -402,7 +741,7 @@ async function testInteractiveSession({ name, sessionFile, tuiMode, env, clickTe
 		await click(t, "▸ 思考");
 		text = await waitFor(t, (s) => s.includes("Thinking...") && s.includes("$ echo hi"), 3000);
 		expect("reopened group has Thinking... again", text.includes("Thinking..."));
-		assertNoSecrets(name, text, ["FIRST_THINKING_SECRET", "SECOND_THINKING_SECRET", "THIRD_THINKING_SECRET", "FOURTH_THINKING_SECRET", "TOOL_OK_OUTPUT_SECRET"]);
+		assertNoSecrets(name, text, ["FIRST_THINKING_SECRET", "SECOND_THINKING_SECRET", "THIRD_THINKING_SECRET", "FOURTH_THINKING_SECRET", "PRE_TOOL_TEXT_SECRET", "TOOL_OK_OUTPUT_SECRET"]);
 	}
 	killSession(t);
 }
@@ -501,6 +840,14 @@ async function main() {
 	const defaults = { PI_USAGE_FOOTER_CONFIG: configPath };
 
 	await testRpcCommands(configPath);
+	await testRpcUpdateCommand(configPath);
+	await testNarrowFooterKeepsCwd(configPath);
+	await testDurationPersistence(configPath);
+	await testMessageGrouping(configPath);
+	await testClickDirectoryReveal(configPath);
+	await testBackgroundCompletionHidden(configPath);
+	await testMultiRunSegment(configPath);
+	await testReloadKeepsFolding(configPath);
 
 	const mainSession = writeMainSession();
 	await testInteractiveSession({ name: "regular", sessionFile: mainSession, tuiMode: "regular", env: defaults, clickTests: false });

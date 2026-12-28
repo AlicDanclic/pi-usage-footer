@@ -15,6 +15,7 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Text } from "@earendil-works/pi-tui";
 import { loadConfig } from "./config.ts";
+import { buildPalette, paintText, type Palette } from "./palette.ts";
 
 const STATE_CALL = "__toolFoldOriginalCall";
 const STATE_RESULT = "__toolFoldOriginalResult";
@@ -53,39 +54,42 @@ function statusText(context: any, theme: any): string {
 	return theme.fg("success", " ✓") + (duration ? theme.fg("dim", ` ${duration}`) : "");
 }
 
-function compactCallText(toolName: string, args: any, theme: any, context: any): string {
+function compactCallText(toolName: string, args: any, theme: any, context: any, palette: Palette): string {
 	const status = statusText(context, theme);
-	const title = (name: string) => theme.fg("toolTitle", theme.bold(name));
+	const paint = (text: string, color: any, bold = false) =>
+		paintText(theme, text, color, bold ? { bold: true } : {});
+	const title = (name: string) => paint(name, palette.execution, true);
 
 	if (toolName === "bash" || toolName === "powershell") {
 		const prompt = toolName === "bash" ? "$" : "PS>";
 		const command = getArg(args, "command") ?? "...";
-		return title(`${prompt} ${clip(command)}`) + status;
+		return `${paint(prompt, palette.prompt, true)} ${paint(clip(command), palette.execution, true)}${status}`;
 	}
 
 	if (toolName === "write") {
 		const path = getArg(args, "file_path", "path") ?? "...";
 		const content = getArg(args, "content");
 		const lineCount = content ? content.split("\n").length : undefined;
-		const detail = lineCount !== undefined ? theme.fg("dim", ` (${lineCount} line${lineCount === 1 ? "" : "s"})`) : "";
-		return `${title("write")} ${theme.fg("accent", clip(path))}${detail}${status}`;
+		const detail =
+			lineCount !== undefined ? paint(` (${lineCount} line${lineCount === 1 ? "" : "s"})`, palette.accent) : "";
+		return `${title("write")} ${paint(clip(path), palette.accent)}${detail}${status}`;
 	}
 
 	if (toolName === "edit" || toolName === "read") {
 		const path = getArg(args, "file_path", "path") ?? "...";
-		return `${title(toolName)} ${theme.fg("accent", clip(path))}${status}`;
+		return `${title(toolName)} ${paint(clip(path), palette.accent)}${status}`;
 	}
 
 	if (toolName === "grep" || toolName === "find") {
 		const pattern = getArg(args, "pattern", "query") ?? "";
 		const path = getArg(args, "path") ?? "";
 		const detail = [pattern, path].filter(Boolean).join(" ");
-		return `${title(toolName)} ${theme.fg("accent", clip(detail))}${status}`;
+		return `${title(toolName)} ${paint(clip(detail), palette.accent)}${status}`;
 	}
 
 	if (toolName === "ls") {
 		const path = getArg(args, "path") ?? ".";
-		return `${title("ls")} ${theme.fg("accent", clip(path))}${status}`;
+		return `${title("ls")} ${paint(clip(path), palette.accent)}${status}`;
 	}
 
 	let serialized = "";
@@ -94,7 +98,7 @@ function compactCallText(toolName: string, args: any, theme: any, context: any):
 	} catch {
 		serialized = "";
 	}
-	return `${title(toolName)}${serialized ? theme.fg("dim", ` ${serialized}`) : ""}${status}`;
+	return `${title(toolName)}${serialized ? paint(` ${serialized}`, palette.accent) : ""}${status}`;
 }
 
 function fallbackResultText(result: any, theme: any): string {
@@ -108,6 +112,7 @@ function fallbackResultText(result: any, theme: any): string {
 export default function (pi: ExtensionAPI) {
 	const config = loadConfig();
 	if (!config.toolFold.enabled) return;
+	const palette = buildPalette(config.colors);
 	if (typeof pi.registerToolRenderer !== "function") return;
 	try {
 	pi.registerToolRenderer((_toolName, next) => {
@@ -123,7 +128,7 @@ export default function (pi: ExtensionAPI) {
 				// Expanded: show the built-in full rendering after a click / Ctrl+O.
 				if (context.isPartial || context.expanded) {
 					if (!base.renderCall) {
-						return new Text(compactCallText(_toolName, args, theme, context), 0, 0);
+						return new Text(compactCallText(_toolName, args, theme, context, palette), 0, 0);
 					}
 					const original = base.renderCall(args, theme, {
 						...context,
@@ -134,7 +139,7 @@ export default function (pi: ExtensionAPI) {
 				}
 
 				// Finished and collapsed: one summary line.
-				return new Text(compactCallText(_toolName, args, theme, context), 0, 0);
+				return new Text(compactCallText(_toolName, args, theme, context, palette), 0, 0);
 			},
 			renderResult(result, options, theme, context) {
 				const state = context.state as any;
